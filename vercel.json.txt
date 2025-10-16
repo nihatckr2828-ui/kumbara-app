@@ -1,0 +1,13 @@
+{
+  "functions": {
+    "pages/api/**/*.ts": {
+      "memory": 1024,
+      "maxDuration": 10
+    },
+    "pages/**/*.ts": {
+      "memory": 1024,
+      "maxDuration": 10
+    }
+  },
+  "installCommand": "npm install --force"
+}
