@@ -1,0 +1,96 @@
+import { NextApiRequest, NextApiResponse, PrismaClient } from '@prisma/client';
+import jwt from 'jsonwebtoken';
+
+const JWT_SECRET = process.env.JWT_SECRET || 'cokgizli-anahtar-olarak-kullanilacak';
+
+// Global Prisma Client
+declare global {
+  var prisma: PrismaClient | undefined;
+}
+
+const prisma = global.prisma || new PrismaClient();
+if (process.env.NODE_ENV !== 'production') global.prisma = prisma;
+
+// JWT Token'ı kontrol eden yardımcı fonksiyon (transaction.ts'deki ile aynı)
+const getUserIdFromToken = (req: NextApiRequest): number | null => {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return null;
+  }
+  const token = authHeader.split(' ')[1];
+
+  try {
+    const decoded: any = jwt.verify(token, JWT_SECRET);
+    return decoded.userId;
+  } catch (error) {
+    return null;
+  }
+};
+
+export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  const userId = getUserIdFromToken(req);
+
+  // Kullanıcı kimliği doğrulanmadıysa 401 (Unauthorized) döndür
+  if (!userId) {
+    return res.status(401).json({ message: 'Authentication required' });
+  }
+
+  // Sadece GET isteklerini kabul ediyoruz
+  if (req.method !== 'GET') {
+    return res.status(405).json({ message: 'Method Not Allowed' });
+  }
+
+  try {
+    // Toplam Gelir ve Gideri Hesaplama
+    const totals = await prisma.transaction.groupBy({
+      by: ['type'],
+      where: { userId },
+      _sum: {
+        amount: true,
+      },
+    });
+
+    let totalIncome = 0;
+    let totalExpense = 0;
+
+    for (const item of totals) {
+      if (item.type === 'INCOME') {
+        totalIncome = item._sum.amount || 0;
+      } else if (item.type === 'EXPENSE') {
+        totalExpense = item._sum.amount || 0;
+      }
+    }
+
+    const netBalance = totalIncome - totalExpense;
+
+    // Kategori Bazında Harcamaları Hesaplama
+    const expenseByCategory = await prisma.transaction.groupBy({
+      by: ['category'],
+      where: { userId, type: 'EXPENSE' },
+      _sum: {
+        amount: true,
+      },
+      orderBy: {
+        _sum: {
+            amount: 'desc',
+        }
+      }
+    });
+
+    const categoryBreakdown = expenseByCategory.map(item => ({
+        category: item.category,
+        amount: item._sum.amount || 0,
+    }));
+
+
+    return res.status(200).json({
+      totalIncome,
+      totalExpense,
+      netBalance,
+      categoryBreakdown
+    });
+
+  } catch (error: any) {
+    return res.status(500).json({ message: 'Failed to generate summary', error: error.message });
+  }
+}

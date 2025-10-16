@@ -1,0 +1,250 @@
+import { useEffect, useState, useCallback } from 'react';
+import { useRouter } from 'next/router';
+
+// TypeScript tipleri
+interface Transaction {
+    id: number;
+    amount: number;
+    type: 'INCOME' | 'EXPENSE';
+    category: string;
+    description: string;
+    date: string;
+}
+
+interface Summary {
+    totalIncome: number;
+    totalExpense: number;
+    netBalance: number;
+    categoryBreakdown: { category: string, amount: number }[];
+}
+
+// Token'ı alan yardımcı fonksiyon
+const getToken = () => localStorage.getItem('kumbara-token');
+
+// API'dan veri çekme fonksiyonu
+const fetchApiData = async (url: string, method = 'GET', body = null) => {
+    const token = getToken();
+    if (!token) throw new Error('Oturum sonlandı.');
+
+    const headers: HeadersInit = {
+        'Authorization': `Bearer ${token}`,
+        'Content-Type': 'application/json',
+    };
+
+    const config: RequestInit = {
+        method,
+        headers,
+    };
+
+    if (body) {
+        config.body = JSON.stringify(body);
+    }
+
+    const response = await fetch(`/api/${url}`, config);
+    if (!response.ok) {
+        throw new Error('API hatası: ' + response.statusText);
+    }
+    return response.json();
+};
+
+
+const Dashboard = () => {
+    const [summary, setSummary] = useState<Summary | null>(null);
+    const [transactions, setTransactions] = useState<Transaction[]>([]);
+    const [isClient, setIsClient] = useState(false);
+    const [isLoading, setIsLoading] = useState(true);
+    const [formState, setFormState] = useState({ amount: '', type: 'EXPENSE', category: '', description: '' });
+    const [error, setError] = useState('');
+
+    const router = useRouter();
+
+    // Veri çekme ve oturum kontrolü
+    const fetchData = useCallback(async () => {
+        const token = getToken();
+        if (!token) {
+            router.push('/login');
+            return;
+        }
+
+        try {
+            const [summaryData, transactionsData] = await Promise.all([
+                fetchApiData('summary'),
+                fetchApiData('transaction')
+            ]);
+            setSummary(summaryData);
+            setTransactions(transactionsData.transactions);
+            
+        } catch (err: any) {
+            if (err.message.includes('401')) {
+                router.push('/login');
+            }
+            setError('Veriler çekilemedi. Lütfen tekrar giriş yapın.');
+        } finally {
+            setIsLoading(false);
+        }
+    }, [router]);
+
+    useEffect(() => {
+        setIsClient(true);
+        fetchData();
+    }, [fetchData]);
+
+    const handleLogout = () => {
+        localStorage.removeItem('kumbara-token');
+        router.push('/login');
+    };
+
+    const handleFormChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
+        setFormState({ ...formState, [e.target.name]: e.target.value });
+    };
+
+    const handleTransactionSubmit = async (e: React.FormEvent) => {
+        e.preventDefault();
+        setError('');
+        
+        try {
+            await fetchApiData('transaction', 'POST', formState);
+            
+            // Başarılı olursa formu sıfırla ve verileri yeniden çek
+            setFormState({ amount: '', type: 'EXPENSE', category: '', description: '' });
+            await fetchData();
+            
+        } catch (err: any) {
+            setError('İşlem eklenirken hata oluştu: ' + err.message);
+        }
+    };
+
+    if (!isClient || isLoading) {
+        return <div className="min-h-screen flex items-center justify-center text-xl">Yükleniyor...</div>;
+    }
+
+    const formatCurrency = (amount: number) => 
+        new Intl.NumberFormat('tr-TR', { style: 'currency', currency: 'TRY' }).format(amount);
+
+    return (
+        <div className="min-h-screen bg-gray-100 p-4 sm:p-8">
+            <header className="flex flex-col sm:flex-row justify-between items-center bg-white p-4 mb-6 shadow rounded-lg">
+                <h1 className="text-2xl font-bold text-indigo-600 mb-2 sm:mb-0">Kumbara Kontrol Paneli</h1>
+                <button
+                    onClick={handleLogout}
+                    className="bg-red-500 hover:bg-red-600 text-white font-bold py-2 px-4 rounded transition duration-300"
+                >
+                    Çıkış Yap
+                </button>
+            </header>
+
+            {error && (
+                <div className="bg-red-100 border border-red-400 text-red-700 px-4 py-3 mb-4 rounded relative">
+                    <span className="block sm:inline">{error}</span>
+                </div>
+            )}
+
+            {/* ÖZET KARTLAR */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
+                <div className="bg-white p-5 rounded-lg shadow-md border-l-4 border-green-500">
+                    <p className="text-sm font-medium text-gray-500">Toplam Gelir</p>
+                    <p className="text-2xl font-bold text-green-600 mt-1">{formatCurrency(summary?.totalIncome || 0)}</p>
+                </div>
+                <div className="bg-white p-5 rounded-lg shadow-md border-l-4 border-red-500">
+                    <p className="text-sm font-medium text-gray-500">Toplam Gider</p>
+                    <p className="text-2xl font-bold text-red-600 mt-1">{formatCurrency(summary?.totalExpense || 0)}</p>
+                </div>
+                <div className="bg-white p-5 rounded-lg shadow-md border-l-4 border-indigo-500">
+                    <p className="text-sm font-medium text-gray-500">Net Bakiye</p>
+                    <p className="text-2xl font-bold text-indigo-600 mt-1">{formatCurrency(summary?.netBalance || 0)}</p>
+                </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+                {/* İŞLEM EKLEME FORMU */}
+                <div className="lg:col-span-1">
+                    <div className="bg-white p-6 rounded-lg shadow-lg">
+                        <h2 className="text-xl font-semibold mb-4 text-gray-800">Yeni İşlem Ekle</h2>
+                        <form onSubmit={handleTransactionSubmit} className="space-y-4">
+                            <div>
+                                <label className="block text-sm font-medium text-gray-700">Miktar</label>
+                                <input
+                                    type="number"
+                                    name="amount"
+                                    value={formState.amount}
+                                    onChange={handleFormChange}
+                                    required
+                                    className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2"
+                                />
+                            </div>
+                            <div>
+                                <label className="block text-sm font-medium text-gray-700">Tür</label>
+                                <select
+                                    name="type"
+                                    value={formState.type}
+                                    onChange={handleFormChange}
+                                    required
+                                    className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2"
+                                >
+                                    <option value="EXPENSE">Gider</option>
+                                    <option value="INCOME">Gelir</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label className="block text-sm font-medium text-gray-700">Kategori</label>
+                                <input
+                                    type="text"
+                                    name="category"
+                                    value={formState.category}
+                                    onChange={handleFormChange}
+                                    required
+                                    className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2"
+                                    placeholder="Örn: Yemek, Fatura, Maaş"
+                                />
+                            </div>
+                            <div>
+                                <label className="block text-sm font-medium text-gray-700">Açıklama (Opsiyonel)</label>
+                                <textarea
+                                    name="description"
+                                    value={formState.description}
+                                    onChange={handleFormChange}
+                                    className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2"
+                                    rows={2}
+                                />
+                            </div>
+                            <button
+                                type="submit"
+                                className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2 px-4 rounded transition duration-300"
+                            >
+                                İşlemi Kaydet
+                            </button>
+                        </form>
+                    </div>
+                </div>
+
+                {/* İŞLEM LİSTESİ */}
+                <div className="lg:col-span-2">
+                    <div className="bg-white p-6 rounded-lg shadow-lg">
+                        <h2 className="text-xl font-semibold mb-4 text-gray-800">Son İşlemler</h2>
+                        {transactions.length === 0 ? (
+                            <p className="text-gray-500">Henüz bir işlem kaydetmediniz.</p>
+                        ) : (
+                            <ul className="divide-y divide-gray-200">
+                                {transactions.map(t => (
+                                    <li key={t.id} className="py-3 flex justify-between items-center">
+                                        <div>
+                                            <p className="font-medium text-gray-900">
+                                                {t.category} ({t.type === 'INCOME' ? 'Gelir' : 'Gider'})
+                                            </p>
+                                            <p className="text-sm text-gray-500">{t.description}</p>
+                                        </div>
+                                        <p className={`font-semibold ${t.type === 'INCOME' ? 'text-green-600' : 'text-red-600'}`}>
+                                            {formatCurrency(t.amount)}
+                                        </p>
+                                    </li>
+                                ))}
+                            </ul>
+                        )}
+                    </div>
+                </div>
+            </div>
+        </div>
+    );
+};
+
+export default Dashboard;

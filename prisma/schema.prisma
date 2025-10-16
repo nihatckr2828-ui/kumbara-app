@@ -1,0 +1,48 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../app/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// --------------------------------------------------
+// MEVCUT KULLANICI MODELİ VE YENİ İLİŞKİ
+// --------------------------------------------------
+model User {
+  id           Int           @id @default(autoincrement())
+  email        String        @unique
+  password     String
+  createdAt    DateTime      @default(now())
+  
+  // Kullanıcının tüm işlemlerini Transaction tablosuna bağlar
+  transactions Transaction[]
+}
+
+// --------------------------------------------------
+// YENİ İŞLEM TÜRÜ (ENUM)
+// --------------------------------------------------
+enum TransactionType {
+  INCOME
+  EXPENSE
+}
+
+// --------------------------------------------------
+// YENİ İŞLEM TABLOSU (GELİR/GİDER)
+// --------------------------------------------------
+model Transaction {
+  id          Int                 @id @default(autoincrement())
+  userId      Int
+  user        User                @relation(fields: [userId], references: [id])
+  amount      Float
+  type        TransactionType
+  category    String
+  description String?
+  date        DateTime            @default(now())
+  createdAt   DateTime            @default(now())
+}
